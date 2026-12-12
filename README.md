@@ -47,3 +47,5 @@ Produces `quranReader-<version>.nvda-addon` in the parent folder. The package is
 ## License
 
 GNU General Public License, version 2 or later. See `LICENSE`.
+
+If it helps you, a star on this repo helps others find it.
