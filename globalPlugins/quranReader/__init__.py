@@ -25,6 +25,11 @@ from . import audio, data, dialogs, pages, settings
 _AYAH_HEADING = re.compile(r"^Ayah\s+(\d+)$")
 
 # Rosh's own words, approved for the About page and the readme. Kept in English on purpose.
+TANZIL_NOTICE = (
+	"Quran text copyright 2007-2026 Tanzil Project, CC BY 3.0, copied verbatim. "
+	"See tanzil.net for the text and its terms."
+)
+
 WHY_LINE = (
 	"Made by Rosh Rehman, who is memorizing the Quran herself. "
 	"No screen reader let her read, listen and follow along in Hindi, Urdu and English - "
@@ -156,7 +161,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 				"<p>%s: %s</p>" % (pages.escape(_("NVDA version")), pages.escape(_nvdaVersion())),
 				"<p>%s: %s</p>" % (pages.escape(_("Surah page")), pages.escape(pageMode)),
 				"<h3>%s</h3>" % pages.escape(_("Sources")),
-				"<p>%s: Tanzil (tanzil.net)</p>" % pages.escape(_("Arabic text")),
+				"<p>%s: <a href=\"https://tanzil.net\">Tanzil (tanzil.net)</a></p>"
+				% pages.escape(_("Arabic text")),
+				"<p>%s</p>" % pages.escape(_(TANZIL_NOTICE)),
 				"<p>%s: EveryAyah.com</p>" % pages.escape(_("Recitations")),
 				"<p>%s: Abdullah Yusuf Ali</p>" % pages.escape(_("English translation")),
 				"<p>%s: Suhel Farooq Khan and Saifur Rahman Nadwi</p>"
