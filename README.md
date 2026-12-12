@@ -21,13 +21,17 @@ From the NVDA Add-on Store, search for Quran reader. Or download `quranReader-<v
 
 ## Sources and licensing
 
-- Arabic text: Tanzil (tanzil.net), CC BY.
+- Arabic text: [Tanzil](https://tanzil.net), CC BY 3.0. It is copied verbatim and unmodified, and the Tanzil copyright notice stays with it in `quran_ar.txt`. Tanzil asks that a link to tanzil.net is made wherever the text is used.
 - Recitations: EveryAyah.com.
 - English translation: Abdullah Yusuf Ali.
 - Hindi translation: Suhel Farooq Khan and Saifur Rahman Nadwi.
 - Urdu translation: Fateh Muhammad Jalandhry.
 
-The translations are used non-commercially, which is why the add-on is free and carries no ads or donations. Credits are in the add-on's About page and in `doc/en/readme.html`.
+The translations come from [Tanzil](https://tanzil.net/trans/), whose terms allow them for non-commercial use only; that is why the add-on is free and carries no ads or donations. Each translation file keeps its Tanzil attribution block. Credits are also in the add-on's About page and in `doc/en/readme.html`.
+
+## Source layout
+
+Every source file sits at the root of this repository, so the whole add-on can be read in one place. `build.sh` assembles the layout NVDA requires (`manifest.ini`, `globalPlugins/quranReader/`, `doc/en/`) and zips it into `quranReader-<version>.nvda-addon`.
 
 ## Building
 
@@ -46,6 +50,6 @@ Produces `quranReader-<version>.nvda-addon` in the parent folder. The package is
 
 ## License
 
-GNU General Public License, version 2 or later. See `LICENSE`.
+Code license: GNU General Public License, version 2 or later. See `LICENSE`.
 
-If it helps you, a star on this repo helps others find it.
+The GPL covers the add-on code only. The Quran text and the three translations are separate works, are not relicensed under the GPL, and stay under Tanzil's terms as described above.
