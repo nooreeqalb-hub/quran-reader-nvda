@@ -34,6 +34,20 @@ class _ModelessDialog(wx.Dialog):
 		self.Bind(wx.EVT_BUTTON, self._onOk, id=wx.ID_OK)
 		self.Bind(wx.EVT_BUTTON, self._onCancel, id=wx.ID_CANCEL)
 		self.Bind(wx.EVT_CLOSE, self._onCancel)
+		# A modeless window gets no Escape key of its own: wx only turns Escape
+		# into Cancel for a dialog it is running modally. Without this the window
+		# cannot be closed from the keyboard at all.
+		self.bindEscape(self)
+
+	def bindEscape(self, widget):
+		"""Close on Escape, wherever the focus is inside the window."""
+		widget.Bind(wx.EVT_CHAR_HOOK, self._onCharHook)
+
+	def _onCharHook(self, event):
+		if event.GetKeyCode() == wx.WXK_ESCAPE:
+			self._onCancel(event)
+			return
+		event.Skip()
 
 	def _result(self):
 		return None
@@ -98,6 +112,7 @@ class SurahListDialog(_ModelessDialog):
 
 		self.listBox.SetSelection(0)
 		self.listBox.Bind(wx.EVT_LISTBOX_DCLICK, self._onOk)
+		self.bindEscape(self.listBox)
 		self.listBox.SetFocus()
 
 	def _add(self, text, value):
@@ -157,6 +172,8 @@ class SettingsDialog(_ModelessDialog):
 		self.SetSizer(mainSizer)
 		self.SetSize((520, 240))
 		self.CentreOnScreen()
+		self.bindEscape(self.translationChoice)
+		self.bindEscape(self.reciterChoice)
 		self.translationChoice.SetFocus()
 
 	def _result(self):
@@ -191,6 +208,7 @@ class AskTextDialog(_ModelessDialog):
 		self.SetSize((520, 200))
 		self.CentreOnScreen()
 		self.textCtrl.Bind(wx.EVT_TEXT_ENTER, self._onOk)
+		self.bindEscape(self.textCtrl)
 		self.textCtrl.SetFocus()
 
 	def _result(self):

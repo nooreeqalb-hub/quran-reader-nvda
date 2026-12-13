@@ -11,7 +11,7 @@ page can be read in browse mode and jumped through with heading navigation.
 When NVDA offers an HTML message dialog that can call back into Python (NVDA
 2026.3 and later), every ayah heading is a link and pressing Enter on it plays
 that ayah. Otherwise the page has plain headings and playback is on the
-NVDA+Alt+Enter shortcut.
+NVDA+Alt+P shortcut.
 """
 
 import html as _html

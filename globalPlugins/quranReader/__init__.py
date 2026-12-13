@@ -37,6 +37,24 @@ WHY_LINE = (
 )
 
 
+#: Every global gesture this add-on would like to own: identifier, script, key name.
+#: Nothing outside NVDA+Alt+Q is bound to a key other add-ons commonly use.
+GESTURES = (
+	("kb:NVDA+alt+q", "openReader", "NVDA+Alt+Q"),
+	("kb:NVDA+alt+p", "playAyah", "NVDA+Alt+P"),
+	("kb:NVDA+alt+s", "stopRecitation", "NVDA+Alt+S"),
+)
+
+
+def _pluginName(plugin):
+	"""A short name for another global plugin, for a message to the user."""
+	module = getattr(plugin.__class__, "__module__", "") or ""
+	parts = module.split(".")
+	if len(parts) > 1 and parts[0] == "globalPlugins":
+		return parts[1]
+	return module or plugin.__class__.__name__
+
+
 def _nvdaVersion():
 	for moduleName in ("versionInfo", "buildVersion"):
 		try:
@@ -57,6 +75,8 @@ def _version():
 class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def __init__(self):
 		super().__init__()
+		self._blockedGestures = []
+		self._timers = []
 		self._currentSurah = None
 		self._dialog = None
 		self._surahDialog = None
@@ -67,6 +87,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._menuItems = []
 		self._player = None
 		self._buildMenu()
+		self._bindGestures()
 
 	@property
 	def player(self):
@@ -79,6 +100,12 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		return self._player
 
 	def terminate(self):
+		for timer in getattr(self, "_timers", []):
+			try:
+				timer.Stop()
+			except Exception:
+				log.debug("Could not stop a Quran reader timer", exc_info=True)
+		self._timers = []
 		for name in ("_surahDialog", "_settingsDialog", "_askDialog"):
 			dialog = getattr(self, name, None)
 			setattr(self, name, None)
@@ -120,6 +147,97 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		finally:
 			gui.mainFrame.postPopup()
 
+	# Gestures
+
+	def _normalized(self, identifier):
+		try:
+			import inputCore
+
+			return inputCore.normalizeGestureIdentifier(identifier)
+		except Exception:
+			return identifier
+
+	def _gestureOwner(self, identifier):
+		"""Who already uses this gesture: another add-on, NVDA, or nothing.
+
+		Only add-ons loaded before this one can be seen here. Add-ons loaded
+		after it are caught by the check a few seconds after startup.
+		"""
+		normalized = self._normalized(identifier)
+		try:
+			import globalPluginHandler
+
+			for plugin in globalPluginHandler.runningPlugins:
+				if plugin is self:
+					continue
+				if normalized in getattr(plugin, "_gestureMap", {}):
+					return _pluginName(plugin)
+		except Exception:
+			log.debug("Could not read the other global plugins", exc_info=True)
+		try:
+			import globalCommands
+
+			if normalized in globalCommands.commands._gestureMap:
+				return _("NVDA itself")
+		except Exception:
+			log.debug("Could not read NVDA's own commands", exc_info=True)
+		return None
+
+	def _bindGestures(self):
+		"""Bind the keys that are free, and leave the others alone.
+
+		Binding over another add-on would take a key away from something she
+		already uses, so a key that is taken is left unbound and she is told
+		which one and why. Every command also lives in the tools menu, so
+		nothing becomes unreachable.
+		"""
+		for identifier, scriptName, keyName in GESTURES:
+			owner = self._gestureOwner(identifier)
+			if owner:
+				self._blockedGestures.append((keyName, owner))
+				continue
+			try:
+				self.bindGesture(identifier, scriptName)
+			except LookupError:
+				log.error("Could not bind %s to %s" % (keyName, scriptName), exc_info=True)
+		if self._blockedGestures:
+			self._timers.append(wx.CallLater(2500, self._announceBlocked, list(self._blockedGestures)))
+		self._timers.append(wx.CallLater(4000, self._recheckGestures))
+
+	def _recheckGestures(self):
+		"""Catch an add-on that loaded after this one and took one of our keys."""
+		try:
+			self._recheckGesturesNow()
+		except Exception:
+			log.debug("Could not recheck the Quran reader gestures", exc_info=True)
+
+	def _recheckGesturesNow(self):
+		lost = []
+		for identifier, scriptName, keyName in GESTURES:
+			if self._normalized(identifier) not in getattr(self, "_gestureMap", {}):
+				continue
+			owner = self._gestureOwner(identifier)
+			if not owner:
+				continue
+			try:
+				self.removeGestureBinding(identifier)
+			except Exception:
+				log.debug("Could not release %s" % keyName, exc_info=True)
+			lost.append((keyName, owner))
+		if lost:
+			self._announceBlocked(lost)
+
+	def _announceBlocked(self, blocked):
+		parts = [
+			_("{key} is already used by {owner}, so it was left alone").format(key=key, owner=owner)
+			for key, owner in blocked
+		]
+		ui.message(
+			_("Quran reader: {detail}. The Quran reader menu has every command.").format(
+				detail="; ".join(parts),
+			),
+		)
+
 	# Menu
 
 	def _buildMenu(self):
@@ -157,7 +275,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	def _runSearch(self, query):
 		self._askDialog = None
-		query = (query or "").strip()
+		if query is None:
+			ui.message(_("Search closed"))
+			return
+		query = query.strip()
 		if not query:
 			return
 		translationKey = settings.translation()
@@ -195,6 +316,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def _saveSettings(self, result):
 		self._settingsDialog = None
 		if result is None:
+			ui.message(_("Settings closed"))
 			return
 		translationKey, reciterFolder = result
 		if translationKey is not None:
@@ -273,8 +395,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	def _onSurahChosen(self, selection):
 		self._surahDialog = None
-		if selection:
-			self.openSurah(selection[0], selection[1])
+		if not selection:
+			ui.message(_("Surah list closed"))
+			return
+		self.openSurah(selection[0], selection[1])
 
 	def openSurah(self, surahNumber, startAyah=1):
 		meta = data.surah(surahNumber)
@@ -339,7 +463,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 					except Exception:
 						log.debug("Could not close the failed page", exc_info=True)
 		ui.browseableMessage(body, title, isHtml=True)
-		ui.message(_("NVDA+Alt+Enter plays the ayah at the cursor."))
+		ui.message(_("NVDA+Alt+P plays the ayah at the cursor."))
 
 	# Playback
 
@@ -414,7 +538,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	@script(
 		description=_("Open the Quran reader"),
 		category=_("Quran reader"),
-		gesture="kb:NVDA+alt+q",
 	)
 	def script_openReader(self, gesture):
 		self.openSurahList()
@@ -422,7 +545,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	@script(
 		description=_("Play the ayah at the cursor"),
 		category=_("Quran reader"),
-		gesture="kb:NVDA+alt+enter",
 	)
 	def script_playAyah(self, gesture):
 		self._playAtCursor()
@@ -430,7 +552,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	@script(
 		description=_("Stop the recitation"),
 		category=_("Quran reader"),
-		gesture="kb:NVDA+alt+s",
 	)
 	def script_stopRecitation(self, gesture):
 		if self._player is not None:
