@@ -47,11 +47,19 @@ def load():
 
 
 def save():
+	"""Write the settings file in one step, so a half written file is never left behind."""
+	path = _path()
+	temporary = path + ".tmp"
 	try:
-		with open(_path(), "w", encoding="utf-8") as f:
+		with open(temporary, "w", encoding="utf-8") as f:
 			json.dump(load(), f, ensure_ascii=False, indent=1)
+		os.replace(temporary, path)
 	except Exception:
 		log.warning("Could not save the Quran reader settings", exc_info=True)
+		try:
+			os.remove(temporary)
+		except OSError:
+			pass
 
 
 def get(key):
@@ -59,7 +67,10 @@ def get(key):
 
 
 def setValue(key, value):
-	load()[key] = value
+	values = load()
+	if values.get(key) == value:
+		return
+	values[key] = value
 	save()
 
 
