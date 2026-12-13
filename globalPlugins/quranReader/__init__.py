@@ -62,8 +62,18 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self._menu = None
 		self._menuItem = None
 		self._menuItems = []
-		self._player = audio.AyahPlayer(onError=self._onAudioError)
+		self._player = None
 		self._buildMenu()
+
+	@property
+	def player(self):
+		"""The audio player, created the first time it is really needed.
+
+		Nothing is opened, downloaded or loaded at NVDA startup.
+		"""
+		if self._player is None:
+			self._player = audio.AyahPlayer(onError=self._onAudioError)
+		return self._player
 
 	def terminate(self):
 		try:
@@ -71,11 +81,37 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			self._menu.Destroy()
 		except Exception:
 			log.debug("Could not remove the Quran reader menu", exc_info=True)
-		try:
-			self._player.terminate()
-		except Exception:
-			log.debug("Could not stop the Quran reader audio", exc_info=True)
+		if self._player is not None:
+			try:
+				self._player.terminate()
+			except Exception:
+				log.debug("Could not stop the Quran reader audio", exc_info=True)
+			self._player = None
 		super().terminate()
+
+	# Dialogs
+
+	def _showModal(self, dialog):
+		"""Show a dialog the way NVDA expects a script to show one.
+
+		NVDA's main window is hidden. A dialog parented to it is placed where
+		that hidden window is, which can put it off screen, and the add-on then
+		looks as if it has frozen NVDA until Escape closes it. These dialogs are
+		parented to nothing and centred on the screen instead, and NVDA's own
+		helper raises the main frame for the time they are up.
+		"""
+		dialog.CentreOnScreen()
+		try:
+			from gui.message import displayDialogAsModal
+		except Exception:
+			displayDialogAsModal = None
+		if displayDialogAsModal is not None:
+			return displayDialogAsModal(dialog)
+		gui.mainFrame.prePopup()
+		try:
+			return dialog.ShowModal()
+		finally:
+			gui.mainFrame.postPopup()
 
 	# Menu
 
@@ -110,6 +146,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if not query:
 			return
 		translationKey = settings.translation()
+		ui.message(_("Searching. Please wait."))
 		results = data.search(query, translationKey)
 		if not results:
 			ui.message(_("Nothing found"))
@@ -130,14 +167,14 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def _onSettings(self, event):
 		translations = [(key, label) for key, label, _file in data.TRANSLATIONS]
 		dialog = dialogs.SettingsDialog(
-			gui.mainFrame,
+			None,
 			translations,
 			data.reciters(),
 			settings.translation(),
 			settings.reciter(),
 		)
 		try:
-			if dialog.ShowModal() != wx.ID_OK:
+			if self._showModal(dialog) != wx.ID_OK:
 				return
 			settings.setValue("translation", dialog.translationKey)
 			settings.setValue("reciter", dialog.reciterFolder)
@@ -147,11 +184,15 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	def _onAudioTest(self, event):
 		folder = data.reciterFolder(settings.reciter())
-		ui.message(_("Audio test: Al-Fatihah, ayah 1"))
-		self._player.play(audio.ayahUrl(folder, 1, 1), "001001.mp3", folder)
+		if audio.isCached(folder, "001001.mp3"):
+			ui.message(_("Audio test: Al-Fatihah, ayah 1"))
+		else:
+			ui.message(_("Audio test. Downloading Al-Fatihah, ayah 1. Please wait."))
+		self.player.play(audio.ayahUrl(folder, 1, 1), "001001.mp3", folder)
 
 	def _onAbout(self, event):
-		backend = self._player.backendName or _("not used yet")
+		backend = self._player.backendName if self._player is not None else None
+		backend = backend or _("not used yet")
 		links = pages.htmlDialogClass() is not None
 		pageMode = _("links, Enter plays the ayah") if links else _("browse mode")
 		body = "\n".join(
@@ -187,9 +228,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if not data.available():
 			ui.message(_("The Quran text files are missing from the add-on."))
 			return
-		dialog = dialogs.SurahListDialog(gui.mainFrame, data.surahs(), bookmark=settings.bookmark())
+		dialog = dialogs.SurahListDialog(None, data.surahs(), bookmark=settings.bookmark())
 		try:
-			result = dialog.ShowModal()
+			result = self._showModal(dialog)
 			selection = dialog.selection
 		finally:
 			dialog.Destroy()
@@ -206,6 +247,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		except (TypeError, ValueError):
 			startAyah = 1
 		links = pages.htmlDialogClass() is not None
+		if len(arabicAyahs) > 60:
+			ui.message(_("Building the page. Please wait."))
 		body = pages.surahBody(
 			meta,
 			arabicAyahs,
@@ -236,17 +279,26 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def _showPage(self, body, title, actions):
 		dialogClass = pages.htmlDialogClass()
 		if dialogClass is not None:
+			dialog = None
 			try:
 				dialog = dialogClass(None, pages.wrapDocument(body, title), title, buttons=None)
 				for name, handler in actions.items():
 					dialog.registerAction(name, handler)
 				self._dialog = dialog
 				gui.mainFrame.prePopup()
-				dialog.Show()
-				gui.mainFrame.postPopup()
+				try:
+					dialog.Show()
+				finally:
+					gui.mainFrame.postPopup()
 				return
 			except Exception:
 				log.error("Could not open the HTML page, using browse mode", exc_info=True)
+				self._dialog = None
+				if dialog is not None:
+					try:
+						dialog.Destroy()
+					except Exception:
+						log.debug("Could not close the failed page", exc_info=True)
 		ui.browseableMessage(body, title, isHtml=True)
 		ui.message(_("NVDA+Alt+Enter plays the ayah at the cursor."))
 
@@ -257,10 +309,14 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		key = "%03d%03d.mp3" % (surahNumber, ayah)
 		self._currentSurah = surahNumber
 		settings.setBookmark(surahNumber, ayah)
-		ui.message(
-			_("Playing {surah}, ayah {ayah}").format(surah=data.surah(surahNumber)["name"], ayah=ayah),
-		)
-		self._player.play(audio.ayahUrl(folder, surahNumber, ayah), key, folder)
+		name = data.surah(surahNumber)["name"]
+		if audio.isCached(folder, key):
+			ui.message(_("Playing {surah}, ayah {ayah}").format(surah=name, ayah=ayah))
+		else:
+			ui.message(
+				_("Downloading {surah}, ayah {ayah}. Please wait.").format(surah=name, ayah=ayah),
+			)
+		self.player.play(audio.ayahUrl(folder, surahNumber, ayah), key, folder)
 
 	def _playAtCursor(self):
 		if self._currentSurah is None:
@@ -310,9 +366,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	# Helpers
 
 	def _askText(self, title, label):
-		dialog = wx.TextEntryDialog(gui.mainFrame, label, title)
+		dialog = wx.TextEntryDialog(None, label, title)
 		try:
-			if dialog.ShowModal() != wx.ID_OK:
+			if self._showModal(dialog) != wx.ID_OK:
 				return ""
 			return dialog.GetValue().strip()
 		finally:
@@ -342,5 +398,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		gesture="kb:NVDA+alt+s",
 	)
 	def script_stopRecitation(self, gesture):
-		self._player.stop()
+		if self._player is not None:
+			self._player.stop()
 		ui.message(_("Stopped"))
