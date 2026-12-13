@@ -59,6 +59,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		super().__init__()
 		self._currentSurah = None
 		self._dialog = None
+		self._surahDialog = None
+		self._settingsDialog = None
+		self._askDialog = None
 		self._menu = None
 		self._menuItem = None
 		self._menuItems = []
@@ -76,6 +79,14 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		return self._player
 
 	def terminate(self):
+		for name in ("_surahDialog", "_settingsDialog", "_askDialog"):
+			dialog = getattr(self, name, None)
+			setattr(self, name, None)
+			if dialog is not None:
+				try:
+					dialog.Destroy()
+				except Exception:
+					log.debug("Could not close the Quran reader dialog", exc_info=True)
 		try:
 			gui.mainFrame.sysTrayIcon.toolsMenu.Remove(self._menuItem)
 			self._menu.Destroy()
@@ -91,25 +102,21 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	# Dialogs
 
-	def _showModal(self, dialog):
-		"""Show a dialog the way NVDA expects a script to show one.
+	def _showDialog(self, dialog):
+		"""Show one of our windows without stopping NVDA.
 
-		NVDA's main window is hidden. A dialog parented to it is placed where
-		that hidden window is, which can put it off screen, and the add-on then
-		looks as if it has frozen NVDA until Escape closes it. These dialogs are
-		parented to nothing and centred on the screen instead, and NVDA's own
-		helper raises the main frame for the time they are up.
+		A script runs inside NVDA's core pump, and the pump does not run again
+		until the script returns. A modal dialog would keep the script busy for
+		as long as it is open, so NVDA could not empty its event queue, could not
+		speak the window and could not answer an arrow key: it looks frozen
+		until the dialog closes. NVDA shows its own windows modeless for the
+		same reason. The dialog reports its result through a callback, and
+		NVDA's own helper puts the main frame in order around it.
 		"""
 		dialog.CentreOnScreen()
-		try:
-			from gui.message import displayDialogAsModal
-		except Exception:
-			displayDialogAsModal = None
-		if displayDialogAsModal is not None:
-			return displayDialogAsModal(dialog)
 		gui.mainFrame.prePopup()
 		try:
-			return dialog.ShowModal()
+			dialog.Show()
 		finally:
 			gui.mainFrame.postPopup()
 
@@ -142,7 +149,15 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		self.openSurah(bookmark[0], bookmark[1])
 
 	def _onSearch(self, event):
-		query = self._askText(_("Search the translation"), _("Word or phrase"))
+		self._askText(
+			_("Search the translation"),
+			_("Word or phrase"),
+			self._runSearch,
+		)
+
+	def _runSearch(self, query):
+		self._askDialog = None
+		query = (query or "").strip()
 		if not query:
 			return
 		translationKey = settings.translation()
@@ -172,14 +187,20 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			data.reciters(),
 			settings.translation(),
 			settings.reciter(),
+			onSave=self._saveSettings,
 		)
-		try:
-			if self._showModal(dialog) != wx.ID_OK:
-				return
-			settings.setValue("translation", dialog.translationKey)
-			settings.setValue("reciter", dialog.reciterFolder)
-		finally:
-			dialog.Destroy()
+		self._settingsDialog = dialog
+		self._showDialog(dialog)
+
+	def _saveSettings(self, result):
+		self._settingsDialog = None
+		if result is None:
+			return
+		translationKey, reciterFolder = result
+		if translationKey is not None:
+			settings.setValue("translation", translationKey)
+		if reciterFolder is not None:
+			settings.setValue("reciter", reciterFolder)
 		ui.message(_("Settings saved"))
 
 	def _onAudioTest(self, event):
@@ -228,13 +249,31 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 		if not data.available():
 			ui.message(_("The Quran text files are missing from the add-on."))
 			return
-		dialog = dialogs.SurahListDialog(None, data.surahs(), bookmark=settings.bookmark())
-		try:
-			result = self._showModal(dialog)
-			selection = dialog.selection
-		finally:
-			dialog.Destroy()
-		if result == wx.ID_OK and selection:
+		existing = self._surahDialog
+		if existing is not None:
+			try:
+				existing.Raise()
+				existing.listBox.SetFocus()
+				return
+			except Exception:
+				log.debug("Could not raise the open surah list", exc_info=True)
+				self._surahDialog = None
+		# The surah list and the bookmark are read here, before the window
+		# appears, so the window only ever has to draw what it was given.
+		surahs = data.surahs()
+		bookmark = settings.bookmark()
+		dialog = dialogs.SurahListDialog(
+			None,
+			surahs,
+			bookmark=bookmark,
+			onChoose=self._onSurahChosen,
+		)
+		self._surahDialog = dialog
+		self._showDialog(dialog)
+
+	def _onSurahChosen(self, selection):
+		self._surahDialog = None
+		if selection:
 			self.openSurah(selection[0], selection[1])
 
 	def openSurah(self, surahNumber, startAyah=1):
@@ -365,14 +404,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
 	# Helpers
 
-	def _askText(self, title, label):
-		dialog = wx.TextEntryDialog(None, label, title)
-		try:
-			if self._showModal(dialog) != wx.ID_OK:
-				return ""
-			return dialog.GetValue().strip()
-		finally:
-			dialog.Destroy()
+	def _askText(self, title, label, callback):
+		dialog = dialogs.AskTextDialog(None, title, label, onSubmit=callback)
+		self._askDialog = dialog
+		self._showDialog(dialog)
 
 	# Scripts
 
