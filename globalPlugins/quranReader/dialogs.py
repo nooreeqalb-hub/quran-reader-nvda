@@ -32,6 +32,7 @@ class SurahListDialog(wx.Dialog):
 		)
 		self.SetSizer(mainSizer)
 		self.SetSize((540, 520))
+		self.CentreOnScreen()
 
 		if bookmark and 1 <= bookmark[0] <= len(surahs):
 			surahNumber, ayah = bookmark
@@ -104,6 +105,7 @@ class SettingsDialog(wx.Dialog):
 		)
 		self.SetSizer(mainSizer)
 		self.SetSize((520, 240))
+		self.CentreOnScreen()
 		self.Bind(wx.EVT_BUTTON, self._onOk, id=wx.ID_OK)
 		self.translationChoice.SetFocus()
 
