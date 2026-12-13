@@ -14,7 +14,6 @@ import ctypes
 import os
 import tempfile
 import threading
-import urllib.request
 
 import addonHandler
 import ui
@@ -33,6 +32,15 @@ class AudioError(Exception):
 
 def ayahUrl(folder, surah, ayah):
 	return EVERYAYAH_URL.format(folder=folder, key="%03d%03d" % (surah, ayah))
+
+
+def isCached(folder, key):
+	"""True when this ayah is already on disk, so playing it needs no download."""
+	path = os.path.join(cacheDir(), folder, key)
+	try:
+		return os.path.isfile(path) and os.path.getsize(path) > 0
+	except OSError:
+		return False
 
 
 def cacheDir():
@@ -174,6 +182,10 @@ class AyahPlayer:
 		threading.Thread(target=self._download, args=(url, path, token), daemon=True).start()
 
 	def _download(self, url, path, token):
+		# Imported here rather than at the top of the module, so that loading the
+		# add-on at NVDA startup does not pull in the network stack.
+		import urllib.request
+
 		temporary = path + ".part"
 		try:
 			request = urllib.request.Request(url, headers={"User-Agent": "NVDA-QuranReader/0.1"})
